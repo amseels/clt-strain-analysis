@@ -1,0 +1,10 @@
+{
+  "profile": "default",
+  "scale": 0.1151,
+  "strain_ref": 1000,
+  "margin": 300,
+  "dpi": 300,
+  "head_len": 40,
+  "head_wid": 28,
+  "workers": null
+}

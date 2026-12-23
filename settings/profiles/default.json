@@ -1,0 +1,26 @@
+{
+  "excel": "data/CLT Data List.xlsx",
+  "sheet": "EDITFRONT",
+  "image": "data/CLT.png",
+  "tag": "S",
+  "wall_w": 2055,
+  "wall_h": 1500,
+  "x_gauge": [
+    142.5,
+    442.5,
+    742.5,
+    1042.5,
+    1342.5,
+    1642.5,
+    1942.5
+  ],
+  "y_gauge": [
+    1315,
+    1125,
+    875,
+    625,
+    375,
+    185
+  ],
+  "first_strain_col": 31
+}

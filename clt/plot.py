@@ -96,7 +96,7 @@ class QuiverFigure:
         ax.set_ylim(-L.margin, L.wall_h + L.margin)
         ax.set_aspect("equal")
         ax.set_xticks([0, L.wall_w])
-        ax.set_yticks([0, 500, 1000, 1500])
+        ax.set_yticks(sorted(set(np.arange(0, L.wall_h, 500).tolist() + [L.wall_h])))
         ax.tick_params(direction="in", labelsize=16, length=5)
         ax.set_xlabel("Width (mm)", fontsize=14)
         ax.set_ylabel("Height (mm)", fontsize=14)

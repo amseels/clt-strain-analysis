@@ -32,22 +32,25 @@ class RosetteData:
     Ec: np.ndarray
 
 
-def load_rosettes(path, sheet):
+def load_rosettes(path, sheet, first_col=FIRST_STRAIN_COL, n_rosette=N_ROSETTE):
     raw = pd.read_excel(path, sheet_name=sheet, header=None)
     header = raw.iloc[0]
     body = raw.iloc[HEADER_ROWS:]
     body = body[pd.to_numeric(body.iloc[:, 2], errors="coerce").notna()].reset_index(drop=True)
 
-    c0 = FIRST_STRAIN_COL - 1
-    strain = body.iloc[:, c0:c0 + 3 * N_ROSETTE].apply(pd.to_numeric, errors="coerce")
-    strain = strain.to_numpy(float).reshape(len(body), N_ROSETTE, 3)
+    c0 = first_col - 1
+    if raw.shape[1] < c0 + 3 * n_rosette:
+        raise ValueError(f"sheet punya {raw.shape[1]} kolom, butuh {c0 + 3 * n_rosette} "
+                         f"({n_rosette} rosette x 3 gauge mulai kolom {first_col})")
+    strain = body.iloc[:, c0:c0 + 3 * n_rosette].apply(pd.to_numeric, errors="coerce")
+    strain = strain.to_numpy(float).reshape(len(body), n_rosette, 3)
 
     info = pd.DataFrame({
         "Step": body.iloc[:, 2].astype(int),
         "cyc": body.iloc[:, 3].fillna("").astype(str).str.strip(),
         "Drift (%)": pd.to_numeric(body.iloc[:, 6], errors="coerce"),
     })
-    names = [str(header[c0 + 3 * n]).rsplit("-", 1)[0] for n in range(N_ROSETTE)]
+    names = [str(header[c0 + 3 * n]).rsplit("-", 1)[0] for n in range(n_rosette)]
     return RosetteData(info, names, strain[..., 0], strain[..., 1], strain[..., 2])
 
 

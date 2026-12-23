@@ -1,109 +1,103 @@
 """
-Interactive text menu. Only standard input/print, so it works in any terminal
-(Windows cmd/PowerShell, macOS, Linux).
+Interactive text menu: choose a profile once, then preview steps or process
+everything. All settings live in settings/*.json (see README).
+
+Only standard input/print, so it works in any terminal (Windows, macOS, Linux).
 """
 
 import os
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
-
-import numpy as np
-import pandas as pd
 
 from .core import load_rosettes, principal_strain
 from .output import copy_cyc_frames, frame_jobs, render_frames, render_step, write_excel
-from .plot import Layout, QuiverFigure
+from .plot import QuiverFigure
+from .settings import PROFILE_DEFAULT, Settings, read_json
 
-EXCEL_EXT = (".xlsx", ".xlsm", ".xls")
-IMAGE_EXT = (".png", ".jpg", ".jpeg")
 SEC_PER_FRAME_300DPI = 0.6     # measured on one core
 
 
 # ============================================================
-# Session state
+# Session: settings + loaded data
 # ============================================================
-@dataclass
 class Session:
-    root: Path
-    excel: Path = None
-    sheet: str = None
-    image: Path = None
-    tag: str = "S"
-    workers: int = field(default_factory=lambda: os.cpu_count() or 1)
-    layout: Layout = field(default_factory=Layout)
-    data: object = None
-    res: dict = None
+    def __init__(self, root):
+        self.root = Path(root)
+        self.cfg = Settings(root)
+        self.data = None
+        self.res = None
+        self.error = ""
 
     @property
-    def data_dir(self):
-        return self.root / "data"
+    def sheet(self):
+        return self.cfg.profile["sheet"]
+
+    @property
+    def image(self):
+        """Background image to draw, or None when not set / not found."""
+        p = self.cfg.path("image")
+        return p if p and p.exists() else None
+
+    @property
+    def tag(self):
+        return self.cfg.profile["tag"]
+
+    @property
+    def workers(self):
+        return self.cfg.workers
+
+    @property
+    def layout(self):
+        return self.cfg.layout()
 
     @property
     def out_dir(self):
-        return self.root / "output" / self.sheet
+        return self.root / "output" / self.cfg.name / self.sheet
 
     @property
     def ready(self):
         return self.data is not None
 
+    def load(self, profile):
+        """Read the profile and its sheet."""
+        self.cfg.use(profile)
+        self.load_data()
+
+    def load_data(self):
+        """Read the sheet named in the current profile."""
+        self.data, self.res, self.error = None, None, ""
+        if self.cfg.profile_error:
+            self.error = self.cfg.profile_error
+            return
+        excel = self.cfg.path("excel")
+        if not excel or not excel.exists():
+            self.error = f"file Excel tidak ditemukan: {self.cfg.profile['excel']}"
+            return
+        print(f"  membaca {excel.name} / {self.sheet} ...")
+        try:
+            data = load_rosettes(excel, self.sheet, self.cfg.profile["first_strain_col"], self.cfg.n_rosette)
+            if len(data.info) == 0:
+                raise ValueError("tidak ada baris step")
+        except Exception as e:
+            self.error = f"sheet '{self.sheet}' tidak bisa dibaca: {e}"
+            return
+        self.data = data
+        self.res = principal_strain(data.Ea, data.Eb, data.Ec)
+
 
 # ============================================================
-# Small input helpers
+# Small helpers
 # ============================================================
-def line(char="-", n=60):
+def line(char="-", n=64):
     print(char * n)
-
-
-def ask(prompt, default=None):
-    suffix = f" [{default}]" if default not in (None, "") else ""
-    ans = input(f"{prompt}{suffix}: ").strip()
-    return ans if ans else ("" if default is None else str(default))
 
 
 def ask_yes(prompt, default=True):
     d = "Y/n" if default else "y/N"
     ans = input(f"{prompt} [{d}]: ").strip().lower()
     return default if not ans else ans in ("y", "ya", "yes")
-
-
-def ask_int(prompt, default, lo=None, hi=None):
-    while True:
-        ans = ask(prompt, default)
-        try:
-            v = int(ans)
-        except ValueError:
-            print("  ! masukkan angka")
-            continue
-        if (lo is not None and v < lo) or (hi is not None and v > hi):
-            print(f"  ! harus antara {lo} dan {hi}")
-            continue
-        return v
-
-
-def choose(title, options, allow_other=False):
-    """Numbered list. Returns index, 'other' or None (back)."""
-    print(f"\n{title}")
-    for k, opt in enumerate(options, 1):
-        print(f"  {k}) {opt}")
-    if allow_other:
-        print("  p) ketik path sendiri")
-    print("  0) kembali")
-    while True:
-        ans = input("Pilih: ").strip().lower()
-        if ans in ("0", ""):
-            return None
-        if allow_other and ans == "p":
-            return "other"
-        if ans.isdigit() and 1 <= int(ans) <= len(options):
-            return int(ans) - 1
-        print("  ! pilihan tidak ada")
-
-
-def pause():
-    input("\nTekan Enter untuk kembali ke menu...")
 
 
 def open_file(path):
@@ -114,7 +108,7 @@ def open_file(path):
             subprocess.Popen(["open", str(path)])
         else:
             subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception as e:  # viewer missing: just report the path
+    except Exception as e:  # no viewer: the path is already printed
         print(f"  (tidak bisa membuka otomatis: {e})")
 
 
@@ -131,78 +125,51 @@ def progress_bar(done, total, start):
 
 def rel(path, root):
     try:
-        return str(Path(path).relative_to(root))
+        return Path(path).relative_to(root).as_posix()
     except ValueError:
         return str(path)
 
 
 # ============================================================
+# Start: choose a profile
+# ============================================================
+def profile_summary(cfg, name):
+    try:
+        p = read_json(cfg.profile_path(name), PROFILE_DEFAULT)
+    except ValueError as e:
+        return f"! {e}"
+    n = len(p["x_gauge"]) * len(p["y_gauge"])
+    return f"{Path(p['excel']).name or '-'} / {p['sheet'] or '-'}, {n} rosette"
+
+
+def ask_profile(cfg):
+    names = cfg.list_profiles()
+    default = cfg.default_profile
+    if len(names) == 1:
+        return names[0]
+    width = max(len(n) for n in names)
+    print("\nProfil spesimen (settings/profiles/):")
+    for k, n in enumerate(names, 1):
+        print(f"  {k}) {n:<{width}}  {profile_summary(cfg, n)}")
+    while True:
+        ans = input(f"Pilih profil [Enter = {default}]: ").strip()
+        if not ans:
+            return default
+        if ans.isdigit() and 1 <= int(ans) <= len(names):
+            return names[int(ans) - 1]
+        if ans in names:
+            return ans
+        print("  ! pilihan tidak ada")
+
+
+# ============================================================
 # Actions
 # ============================================================
-def pick_excel(s):
-    files = sorted(p for p in s.data_dir.glob("*") if p.suffix.lower() in EXCEL_EXT
-                   and not p.name.startswith("~$"))
-    k = choose("File Excel di folder data/:", [p.name for p in files], allow_other=True)
-    if k is None:
-        return
-    path = Path(ask("Path file Excel")) if k == "other" else files[k]
-    if not path.exists():
-        print(f"  ! file tidak ditemukan: {path}")
-        return
-    s.excel, s.sheet, s.data, s.res = path, None, None, None
-    print(f"  file: {path.name}")
-    pick_sheet(s)
-
-
-def pick_sheet(s):
-    if s.excel is None:
-        print("  ! pilih file Excel dulu")
-        return
-    names = pd.ExcelFile(s.excel).sheet_names
-    k = choose(f"Sheet di {s.excel.name}:", names)
-    if k is None:
-        return
-    load_sheet(s, names[k])
-
-
-def load_sheet(s, sheet):
-    print(f"  membaca {sheet} ...")
-    try:
-        data = load_rosettes(s.excel, sheet)
-        if len(data.info) == 0:
-            raise ValueError("tidak ada baris step")
-    except Exception as e:
-        print(f"  ! sheet '{sheet}' tidak bisa dibaca sebagai data rosette: {e}")
-        return
-    s.sheet, s.data = sheet, data
-    s.res = principal_strain(data.Ea, data.Eb, data.Ec)
-    print(f"  OK: {len(data.info)} step, {len(data.names)} rosette, "
-          f"{(data.info.cyc != '').sum()} step dengan cyc")
-
-
-def pick_image(s):
-    files = sorted(p for d in (s.data_dir, s.root) for p in d.glob("*") if p.suffix.lower() in IMAGE_EXT)
-    opts = [rel(p, s.root) for p in files] + ["(tanpa gambar background)"]
-    k = choose("Gambar background spesimen:", opts, allow_other=True)
-    if k is None:
-        return
-    if k == "other":
-        path = Path(ask("Path gambar"))
-        if not path.exists():
-            print(f"  ! file tidak ditemukan: {path}")
-            return
-        s.image = path
-    else:
-        s.image = None if k == len(files) else files[k]
-    print(f"  background: {s.image.name if s.image else 'tidak ada'}")
-
-
 def list_cyc(s):
     rows = s.data.info[s.data.info.cyc != ""]
     items = [f"{r.Step:>4} {r.cyc:<5} {r['Drift (%)']:+6.2f}%" for _, r in rows.iterrows()]
-    cols = 4
-    for k in range(0, len(items), cols):
-        print("   " + "   ".join(items[k:k + cols]))
+    for k in range(0, len(items), 4):
+        print("   " + "   ".join(items[k:k + 4]))
 
 
 def find_step(s, text):
@@ -235,162 +202,112 @@ def preview(s):
         i = find_step(s, text)
         if i is None:
             continue
-        step = s.data.info.Step[i]
-        out = s.out_dir / "preview" / f"{s.tag}_step_{step:04d}.png"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        fig = QuiverFigure(s.layout, s.image)
-        render_step(fig, s.data, s.res, i)
-        fig.save(out)
-        fig.close()
-        print(f"  disimpan: {rel(out, s.root)}")
+        out = save_preview(s, i)
         if ask_yes("  Buka gambarnya?"):
             open_file(out)
 
 
-def save_excel(s):
-    out = s.out_dir / f"CLT Results {s.sheet}.xlsx"
-    print(f"  menulis {rel(out, s.root)} ...")
-    try:
-        write_excel(out, s.data, s.res)
-    except PermissionError:
-        print("  ! file sedang dibuka di Excel? Tutup dulu lalu coba lagi.")
-        return
-    print("  OK: sheet emin, theta_deg, theta_min_deg, theta_opp_deg, eminx, eminy")
+def save_preview(s, i):
+    """Draw row i to output/<profile>/<sheet>/preview/ and return the path."""
+    step = s.data.info.Step[i]
+    out = s.out_dir / "preview" / f"{s.tag}_step_{step:04d}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig = QuiverFigure(s.layout, s.image)
+    render_step(fig, s.data, s.res, i)
+    fig.save(out)
+    fig.close()
+    print(f"  disimpan: {rel(out, s.root)}")
+    return out
 
 
-def render_all(s, confirm=True):
+def preview_step(s, step):
+    """Batch mode: draw one step by its number."""
+    idx = s.data.info.index[s.data.info.Step == step]
+    if len(idx) == 0:
+        sys.exit(f"! step {step} tidak ada")
+    return save_preview(s, int(idx[0]))
+
+
+def process_all(s, confirm=True):
+    """Excel results + one image per step + copies of the cyc steps."""
     n = len(s.data.info)
-    est = SEC_PER_FRAME_300DPI * (s.layout.dpi / 300) ** 2 * n / max(1, s.workers)
-    print(f"\n  {n} gambar, DPI {s.layout.dpi}, {s.workers} proses, perkiraan ~{est / 60:.0f} menit")
-    print(f"  ke: {rel(s.out_dir, s.root)}/{s.tag}_Quiver/  dan  {s.tag}_Quiver_cyc/")
+    dpi = s.cfg.config["dpi"]
+    est = SEC_PER_FRAME_300DPI * (dpi / 300) ** 2 * n / max(1, s.workers)
+    print(f"\n  Excel + {n} gambar, DPI {dpi}, {s.workers} proses, perkiraan ~{max(1, round(est / 60))} menit")
+    print(f"  ke: {rel(s.out_dir, s.root)}/")
+    if s.image is None:
+        print("  (tanpa gambar background)")
     if confirm and not ask_yes("  Lanjut?"):
         return
+
+    xlsx = s.out_dir / f"CLT Results {s.sheet}.xlsx"
+    try:
+        write_excel(xlsx, s.data, s.res)
+    except PermissionError:
+        print(f"  ! {xlsx.name} sedang dibuka di Excel? Tutup dulu lalu coba lagi.")
+        return
+    print(f"  Excel: {rel(xlsx, s.root)}")
+
     all_dir = s.out_dir / f"{s.tag}_Quiver"
     all_dir.mkdir(parents=True, exist_ok=True)
     start = time.time()
     render_frames(frame_jobs(s.data, s.res, all_dir, s.tag), s.layout, s.image, s.workers,
                   progress=lambda d, t: progress_bar(d, t, start))
     k = copy_cyc_frames(s.data, all_dir, s.out_dir / f"{s.tag}_Quiver_cyc", s.tag)
-    print(f"  OK: {n} gambar + {k} salinan cyc, {time.time() - start:.0f} detik")
-
-
-def run_everything(s):
-    n = len(s.data.info)
-    if not ask_yes(f"  Tulis Excel lalu render {n} gambar?"):
-        return
-    save_excel(s)
-    render_all(s, confirm=False)
-
-
-def settings(s):
-    while True:
-        L = s.layout
-        k = choose("Pengaturan:", [
-            f"Prefix nama file        : {s.tag}",
-            f"DPI gambar              : {L.dpi}",
-            f"Jumlah proses (CPU)     : {s.workers}  (komputer ini punya {os.cpu_count()})",
-            f"Margin di luar dinding  : {L.margin:g} mm",
-        ])
-        if k is None:
-            return
-        if k == 0:
-            s.tag = ask("Prefix", s.tag) or s.tag
-        elif k == 1:
-            L.dpi = ask_int("DPI (150 = cepat, 300 = untuk laporan)", L.dpi, 50, 600)
-        elif k == 2:
-            s.workers = ask_int("Jumlah proses", s.workers, 1, os.cpu_count() or 1)
-        elif k == 3:
-            L.margin = ask_int("Margin (mm)", int(L.margin), 0, 2000)
-
-
-def show_info(s):
-    info, res = s.data.info, s.res
-    print(f"\n  Sheet {s.sheet}: step {info.Step.iloc[0]}-{info.Step.iloc[-1]} ({len(info)} step)")
-    print(f"  Rosette: {', '.join(s.data.names)}")
-    print(f"  Drift: {info['Drift (%)'].min():+.2f}% s/d {info['Drift (%)'].max():+.2f}%")
-    emin = res["emin"]
-    i, j = np.unravel_index(np.nanargmin(emin), emin.shape)
-    print(f"  emin terkecil: {emin[i, j]:.0f} microstrain (step {info.Step[i]}, {s.data.names[j]}), "
-          f"panah {abs(emin[i, j]) * s.layout.scale:.0f} mm")
-    n_tie = int(((s.data.Ea == s.data.Ec) & np.isfinite(res["theta"])).sum())
-    n_nan = int(np.isnan(res["theta"]).sum())
-    print(f"  Sel dengan Ea = Ec: {n_tie}  (arah mengikuti aturan MATLAB 'Ea > Ec')")
-    if n_nan:
-        print(f"  Sel tanpa arah (Ea = Ec dan gamma = 0): {n_nan}, tidak digambar")
-    print("\n  Step dengan cyc:")
-    list_cyc(s)
+    print(f"  Gambar: {n} di {s.tag}_Quiver/, {k} salinan di {s.tag}_Quiver_cyc/ "
+          f"({time.time() - start:.0f} detik)")
 
 
 # ============================================================
 # Main loop
 # ============================================================
 def header(s):
+    cfg = s.cfg
     line("=")
     print(" CLT Strain Analysis - regangan utama minimum")
     line("=")
-    ex = s.excel.name if s.excel else "(belum dipilih)"
-    sh = (f"{s.sheet}  ({len(s.data.info)} step)" if s.ready else "(belum dipilih)")
-    im = s.image.name if s.image else "(tanpa gambar)"
-    print(f" File   : {ex}")
-    print(f" Sheet  : {sh}")
-    print(f" Gambar : {im}")
-    print(f" Output : {rel(s.out_dir, s.root) if s.sheet else '-'}")
-    print(f" DPI {s.layout.dpi} | {s.workers} proses | prefix '{s.tag}'")
+    print(f" Profil : {cfg.name}   (settings/profiles/{cfg.name}.json)")
+    if s.ready:
+        info = s.data.info
+        im = cfg.path("image")
+        im_txt = "(tanpa gambar)" if not im else (im.name if im.exists() else f"(belum ada: {cfg.profile['image']})")
+        print(f" Data   : {cfg.path('excel').name} / {s.sheet}")
+        print(f"          {len(info)} step, {len(s.data.names)} rosette, {(info.cyc != '').sum()} step cyc")
+        print(f" Gambar : {im_txt}")
+        print(f" Output : {rel(s.out_dir, s.root)}")
+        print(f" DPI {cfg.config['dpi']} | {s.workers} proses | prefix '{s.tag}'   (settings/config.json)")
     line()
 
 
-def auto_select(s):
-    """Pick the only Excel in data/ (and EDITFRONT if present) so a fresh start is one step."""
-    files = [p for p in s.data_dir.glob("*") if p.suffix.lower() in EXCEL_EXT and not p.name.startswith("~$")]
-    if len(files) == 1:
-        s.excel = files[0]
-        names = pd.ExcelFile(s.excel).sheet_names
-        if "EDITFRONT" in names:
-            load_sheet(s, "EDITFRONT")
-    images = [p for p in s.data_dir.glob("*") if p.suffix.lower() in IMAGE_EXT]
-    if len(images) == 1:
-        s.image = images[0]
-
-
 def main_menu(root):
-    s = Session(Path(root))
-    s.data_dir.mkdir(exist_ok=True)
-    auto_select(s)
+    s = Session(root)
+    (s.root / "data").mkdir(exist_ok=True)
+    s.load(ask_profile(s.cfg))
 
-    need = " (pilih sheet dulu)"
+    if not s.ready:
+        print()
+        header(s)
+        print(f" ! {s.error}")
+        print(f"   Perbaiki settings/profiles/{s.cfg.name}.json lalu jalankan lagi.")
+        return
+
     while True:
         print()
         header(s)
-        items = [
-            ("Pilih file Excel", pick_excel, False),
-            ("Pilih sheet", pick_sheet, False),
-            ("Pilih gambar background", pick_image, False),
-            ("Info data", show_info, True),
-            ("Preview satu step", preview, True),
-            ("Simpan hasil ke Excel", save_excel, True),
-            ("Render semua step (+ salin step cyc)", render_all, True),
-            ("Jalankan semua (Excel + render)", run_everything, True),
-            ("Pengaturan", settings, False),
-        ]
-        for k, (label, _, needs_data) in enumerate(items, 1):
-            print(f"  {k}) {label}{need if needs_data and not s.ready else ''}")
+        print("  1) Preview satu step")
+        print("  2) Proses semua (Excel + gambar semua step)")
         print("  0) Keluar")
-        ans = input("Pilih menu: ").strip()
-        if ans == "0":
-            print("Selesai.")
-            return
-        if not ans.isdigit() or not 1 <= int(ans) <= len(items):
-            continue
-        label, action, needs_data = items[int(ans) - 1]
-        if needs_data and not s.ready:
-            print("  ! pilih file Excel dan sheet dulu (menu 1/2)")
-            pause()
-            continue
+        ans = input("Pilih: ").strip()
         try:
-            action(s)
+            if ans == "1":
+                preview(s)
+            elif ans == "2":
+                process_all(s)
+                input("\nTekan Enter untuk kembali ke menu...")
+            elif ans == "0":
+                print("Selesai.")
+                return
         except KeyboardInterrupt:
             print("\n  dibatalkan")
         except Exception as e:
             print(f"\n  ! error: {e}")
-        if action not in (preview, settings):
-            pause()
