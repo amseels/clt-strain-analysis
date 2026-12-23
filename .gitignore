@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# experiment data and generated results stay local
+data/*
+!data/.gitkeep
+output/
+
+# Excel lock files
+~$*
