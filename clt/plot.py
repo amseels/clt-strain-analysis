@@ -13,7 +13,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection, PolyCollection
-from matplotlib.patches import Rectangle
 
 
 @dataclass
@@ -30,6 +29,10 @@ class Layout:
     head_wid: float = 28
     dpi: int = 300
     fonts: list = field(default_factory=lambda: ["Times New Roman", "Nimbus Roman", "Liberation Serif"])
+    font_title: float = 24
+    font_axis_label: float = 20
+    font_tick: float = 20
+    font_scale_bar: float = 20
 
     def gauge_xy(self):
         rows = len(self.y_gauge)
@@ -38,9 +41,9 @@ class Layout:
         return x, y
 
 
-def step_title(step, cyc, drift):
-    t = f"Step {step}    R = {drift:+.2f}% RAD"
-    return f"{t}    [{cyc}]" if cyc else t
+def step_title(label, step):
+    """Figure title: the Load/Peak/Unload label, or the step number if there is none."""
+    return label if label else f"Step {step}"
 
 
 def double_arrows(x, y, u, v, head_len, head_wid):
@@ -72,36 +75,45 @@ class QuiverFigure:
         plt.rcParams.update({"font.family": "serif", "font.serif": L.fonts,
                              "mathtext.fontset": "stix"})
 
-        w, h = L.wall_w + 2 * L.margin, L.wall_h + 2 * L.margin
-        self.fig, ax = plt.subplots(figsize=(8, 8 * h / w + 0.9))
-        self.fig.patch.set_facecolor((0.94, 0.94, 0.94))
+        # The axes box is the wall itself. Around it the figure keeps empty space
+        # (`margin`, in wall mm) so arrows that cross the wall are drawn in full.
+        aw = 6.0                                   # axes width (inch)
+        s = aw / L.wall_w                          # inch per mm
+        ah = L.wall_h * s
+        m = L.margin * s
+        left, right = max(1.0, m), max(0.3, m)     # room for tick labels / axis labels
+        bottom, top = max(0.8, m), max(0.6, m)     # room for x label / title
+        W, H = left + aw + right, bottom + ah + top
+        self.fig = plt.figure(figsize=(W, H), facecolor="white")
+        ax = self.fig.add_axes([left / W, bottom / H, aw / W, ah / H])
 
         if image is not None and Path(image).exists():
             ax.imshow(plt.imread(image), extent=[0, L.wall_w, 0, L.wall_h],
                       origin="upper", alpha=0.6, zorder=0)
-        ax.add_patch(Rectangle((0, 0), L.wall_w, L.wall_h, fill=False, lw=1.0, ec="0.3", zorder=1))
 
+        # arrows are not clipped at the wall
         self.x, self.y = L.gauge_xy()
-        self.shafts = ax.add_collection(LineCollection([], colors="k", linewidths=1.5, zorder=3))
-        self.heads = ax.add_collection(PolyCollection([], facecolors="k", edgecolors="none", zorder=3))
+        self.shafts = ax.add_collection(LineCollection([], colors="k", linewidths=1.5,
+                                                       zorder=3, clip_on=False))
+        self.heads = ax.add_collection(PolyCollection([], facecolors="k", edgecolors="none",
+                                                      zorder=3, clip_on=False))
 
-        # scale bar in the bottom margin, outside the wall
+        # scale bar inside the wall, bottom right (as in CLT.m)
         bar = L.strain_ref * L.scale
-        xb, yb = L.wall_w - bar / 2, -0.45 * L.margin
-        ax.plot([xb - bar / 2, xb + bar / 2], [yb, yb], color="r", lw=2, zorder=3)
-        ax.text(xb, yb - 40, rf"{L.strain_ref:g} $\mu\varepsilon$", color="r",
-                ha="center", va="top", fontsize=11)
+        xb, yb = 0.78 * L.wall_w, 0.08 * L.wall_h
+        ax.plot([xb, xb + bar], [yb, yb], color="k", lw=1.5, zorder=3)
+        ax.text(xb + bar / 2, yb - 0.015 * L.wall_h, rf"{L.strain_ref:g} $\mu\varepsilon$",
+                color="r", ha="center", va="top", fontsize=L.font_scale_bar)
 
-        ax.set_xlim(-L.margin, L.wall_w + L.margin)
-        ax.set_ylim(-L.margin, L.wall_h + L.margin)
+        ax.set_xlim(0, L.wall_w)
+        ax.set_ylim(0, L.wall_h)
         ax.set_aspect("equal")
-        ax.set_xticks([0, L.wall_w])
+        ax.set_xticks([0, L.wall_w], ["", f"{L.wall_w:g}"])    # one "0" at the corner (from the y axis)
         ax.set_yticks(sorted(set(np.arange(0, L.wall_h, 500).tolist() + [L.wall_h])))
-        ax.tick_params(direction="in", labelsize=16, length=5)
-        ax.set_xlabel("Width (mm)", fontsize=14)
-        ax.set_ylabel("Height (mm)", fontsize=14)
-        self.title = ax.set_title("", fontsize=20, fontweight="bold")
-        self.fig.tight_layout()
+        ax.tick_params(direction="in", labelsize=L.font_tick, length=5)
+        ax.set_xlabel("Width (mm)", fontsize=L.font_axis_label)
+        ax.set_ylabel("Height (mm)", fontsize=L.font_axis_label)
+        self.title = ax.set_title("", fontsize=L.font_title, fontweight="bold")
 
     def draw(self, eminx, eminy, title):
         shafts, heads = double_arrows(self.x, self.y, eminx * self.L.scale, eminy * self.L.scale,

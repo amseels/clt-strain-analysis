@@ -11,3 +11,7 @@ output/
 
 # Excel lock files
 ~$*
+
+# build output
+build/
+dist/

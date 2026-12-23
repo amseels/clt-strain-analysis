@@ -1,4 +1,6 @@
-numpy
-pandas
-openpyxl
-matplotlib
+numpy==2.5.5
+pandas==3.1.2
+openpyxl==3.1.5
+xlsxwriter==3.3.7
+matplotlib==3.11.2
+PySide6==6.12.1

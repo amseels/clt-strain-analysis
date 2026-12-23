@@ -1,12 +1,12 @@
 """
 CLT strain analysis.
 
-    python run_clt.py                     menu: preview / proses semua
-    python run_clt.py --step 871          tanpa menu: satu gambar
-    python run_clt.py --all               tanpa menu: Excel + semua gambar
+    python run_clt.py                     menu: preview / process all
+    python run_clt.py --step 871          no menu: one image
+    python run_clt.py --all               no menu: Excel + every image
 
-Pengaturan ada di settings/config.json dan settings/profiles/<nama>.json.
-Opsi di bawah hanya berlaku untuk run itu saja (file JSON tidak diubah).
+Settings live in settings/config.json and settings/profiles/<name>.json.
+The options below apply to this run only (the JSON files are not changed).
 """
 
 import argparse
@@ -17,13 +17,14 @@ ROOT = Path(__file__).resolve().parent
 
 
 def batch(args):
-    from clt.menu import Session, preview_step, process_all
+    from clt.menu import preview_step, process_all
+    from clt.session import Session
 
     s = Session(ROOT)
     cfg = s.cfg
     name = args.profile or cfg.default_profile
     if name not in cfg.list_profiles():
-        sys.exit(f"! profil '{name}' tidak ada. Ada: {', '.join(cfg.list_profiles())}")
+        sys.exit(f"! no profile '{name}'. Available: {', '.join(cfg.list_profiles())}")
     cfg.use(name)
     if cfg.profile_error:
         sys.exit(f"! {cfg.profile_error}")
@@ -39,7 +40,7 @@ def batch(args):
     if args.workers:
         cfg.config["workers"] = args.workers
 
-    print(f"profil: {cfg.name}")
+    print(f"profile: {cfg.name}")
     s.load_data()
     if not s.ready:
         sys.exit(f"! {s.error}")
@@ -52,12 +53,12 @@ def batch(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--step", type=int, help="buat satu gambar untuk step ini")
-    p.add_argument("--all", action="store_true", help="tulis Excel dan render semua step")
-    p.add_argument("--profile", help="nama profil di settings/profiles/")
+    p.add_argument("--step", type=int, help="draw one image for this step")
+    p.add_argument("--all", action="store_true", help="write the Excel results and render every step")
+    p.add_argument("--profile", help="profile name in settings/profiles/")
     p.add_argument("--excel")
     p.add_argument("--sheet")
-    p.add_argument("--image", help="gambar background ('' = tanpa gambar)")
+    p.add_argument("--image", help="background image ('' = none)")
     p.add_argument("--dpi", type=int)
     p.add_argument("--workers", type=int)
     args = p.parse_args()
@@ -67,7 +68,7 @@ def main():
         try:
             main_menu(ROOT)
         except (KeyboardInterrupt, EOFError):
-            print("\nSelesai.")
+            print("\nDone.")
     else:
         batch(args)
 

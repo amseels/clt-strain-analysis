@@ -1,7 +1,7 @@
 {
   "excel": "data/CLT Data List.xlsx",
   "sheet": "EDITFRONT",
-  "image": "data/CLT.png",
+  "image": "backgrounds/CLT.png",
   "tag": "S",
   "wall_w": 2055,
   "wall_h": 1500,

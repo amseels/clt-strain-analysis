@@ -4,9 +4,33 @@ Menghitung regangan utama minimum dari strain gauge rosette (3 gauge: L, V, R)
 pada dinding CLT, lalu menggambarnya sebagai panah di atas foto spesimen untuk
 setiap step pembebanan. Ini versi Python dari script MATLAB `CLT.m`.
 
-## Instalasi
+## Program Windows (tanpa install Python)
 
-Butuh Python 3.9 atau lebih baru.
+1. Buka tab **Actions** di halaman GitHub repo ini, pilih run **Build Windows
+   exe** paling atas yang berstatus hijau, lalu download artifact
+   `CLTStrain-Windows` di bagian bawah. Isinya `CLTStrain.exe`.
+2. Taruh `CLTStrain.exe` di folder sendiri, lalu buat folder `data/` di
+   sebelahnya (lihat *Menyiapkan data*).
+3. Jalankan `CLTStrain.exe`. Saat pertama dibuka, folder `settings/` dibuat
+   otomatis di sebelah exe, dan hasil disimpan di `output/`:
+
+```
+CLTStrain/
+  CLTStrain.exe
+  data/        CLT Data List.xlsx
+  backgrounds/ (opsional) gambar pengganti background bawaan
+  settings/    config.json, profiles/default.json   (dibuat otomatis)
+  output/      hasil                                  (dibuat otomatis)
+```
+
+Exe dibuat ulang setiap ada push ke GitHub. Bisa juga dibuat sendiri di
+Windows dengan `build_windows.bat` (hasilnya `dist/CLTStrain.exe`). Windows
+SmartScreen mungkin memberi peringatan karena exe-nya tidak ditandatangani:
+klik *More info* lalu *Run anyway*.
+
+## Instalasi (dari source)
+
+Butuh Python 3.10 atau lebih baru.
 
 ```
 pip install -r requirements.txt
@@ -17,11 +41,40 @@ pip install -r requirements.txt
 Taruh file di folder `data/` (folder ini tidak ikut ke git):
 
 - `CLT Data List.xlsx`: data pengukuran (sheet EDITFRONT, EDITBACK, ...)
-- `CLT.png`: foto spesimen untuk background (opsional)
+- gambar background ada di `backgrounds/` (CLT.png, S-Shape.png, C-Shape.png).
+  Di exe gambar ini sudah ikut di dalamnya. Folder `backgrounds/` di sebelah
+  exe hanya perlu dibuat untuk gambar baru atau pengganti dengan nama yang sama
 
 File mana yang dipakai diatur di profil (lihat di bawah).
 
 ## Menjalankan
+
+### Aplikasi (GUI)
+
+```
+python main.py
+```
+
+atau buka `CLTStrain.exe`. Panel kiri berisi:
+
+- **Specimen profile**: pilih profil spesimen. *Reload* membaca ulang file
+  JSON dan Excel setelah diedit, dan *Open settings folder* membuka folder
+  `settings/`.
+- **Step**: geser slider atau ketik nomor step. Gambar di kanan langsung
+  berubah. *Jump to peak* melompat ke peak tertentu.
+  Keyboard: ← → (1 step), Shift + ← → (10 step), PgUp/PgDn (peak
+  sebelumnya/berikutnya).
+- **Drawing / Fonts / Export**: semua isi `config.json` (skala, ukuran panah,
+  font, DPI, jumlah proses). Perubahan langsung tersimpan dan terlihat di
+  preview. *Reset drawing settings to defaults* mengembalikan nilai awal.
+- **Export**: *Save this image* menyimpan gambar step yang sedang dibuka ke
+  `preview/`. *Process all* menulis Excel dan semua gambar, dengan progress bar
+  dan tombol *Cancel*. *Open output folder* membuka folder hasil.
+
+Preview memakai pengaturan yang sama dengan gambar hasil, jadi yang terlihat
+sama dengan yang disimpan (resolusinya saja yang berbeda).
+
+### Menu teks (tanpa GUI)
 
 ```
 python run_clt.py
@@ -58,22 +111,29 @@ python run_clt.py --help
 
 ## Pengaturan
 
-Semua pengaturan ada di file JSON dan diedit dengan text editor. File yang
-belum ada dibuat otomatis dengan nilai default.
+Pengaturan ada di file JSON di folder `settings/`. File yang belum ada dibuat
+otomatis dengan nilai default.
 
-**`settings/config.json`**, sama untuk semua spesimen:
+**`settings/config.json`**, sama untuk semua spesimen. Bisa diedit lewat
+aplikasi (panel Drawing / Fonts / Export) atau dengan text editor:
 
 | Kunci | Arti |
 |---|---|
-| `profile` | profil yang dipakai kalau tekan Enter saat ditanya |
+| `profile` | profil yang dibuka saat program mulai (aplikasi menyimpan pilihan terakhir) |
 | `scale` | mm di gambar per microstrain (0.1151) |
 | `strain_ref` | panjang scale bar, microstrain (1000) |
 | `margin` | ruang di luar dinding untuk panah panjang, mm |
 | `dpi` | resolusi gambar (150 = cepat, 300 = untuk laporan) |
 | `head_len`, `head_wid` | ukuran kepala panah, mm |
-| `workers` | jumlah proses CPU untuk render; `null` = semua core |
+| `workers` | jumlah proses CPU untuk render; `null` (0 di aplikasi) = semua core |
+| `fonts` | daftar jenis font; yang pertama terinstal dipakai |
+| `font_title` | ukuran font judul |
+| `font_axis_label` | ukuran font "Width (mm)" dan "Height (mm)" |
+| `font_tick` | ukuran font angka di sumbu |
+| `font_scale_bar` | ukuran font label scale bar (1000 µε) |
 
-**`settings/profiles/<nama>.json`**, satu per spesimen:
+**`settings/profiles/<nama>.json`**, satu per spesimen. Diedit dengan text
+editor, lalu tekan *Reload* di aplikasi:
 
 | Kunci | Arti |
 |---|---|
@@ -103,6 +163,22 @@ output/<profil>/<sheet>/
   preview/                     hasil menu Preview
 ```
 
+## Judul gambar
+
+Judul diambil dari kolom `comment1`. Baris yang comment1-nya terisi adalah peak,
+misalnya `+1/25_2` artinya +1/25 rad = +4.0%, siklus ke-2:
+
+| Baris | Judul |
+|---|---|
+| setelah segmen sebelumnya sampai sebelum peak | `+4.0% (2) Load` |
+| baris peak | `+4.0% (2) Peak` |
+| setelah peak sampai baris dengan cyc `E` (ikut) | `+4.0% (2) Unload` |
+
+Nilai minus ditulis dengan en dash (`–4.0%`). Kalau nilai di comment berbeda
+lebih dari 0.3% dari drift terukur di baris peak (contoh: `+1/13.1_1` = 7.6%,
+terukur 7.0%), yang dipakai drift terukur dan program menampilkan catatan.
+Label ini juga ditulis di kolom `Label` pada Excel hasil.
+
 ## Struktur kode
 
 | File | Isi |
@@ -111,8 +187,13 @@ output/<profil>/<sheet>/
 | `clt/plot.py` | Gambar satu step: layout dinding, koordinat gauge, panah, scale bar |
 | `clt/output.py` | Tulis Excel, render semua gambar (paralel), salin step cyc |
 | `clt/settings.py` | Baca pengaturan dan profil dari `settings/` |
-| `clt/menu.py` | Menu: pilih profil, preview, proses semua |
-| `run_clt.py` | Entry point: menu, atau mode tanpa menu kalau diberi opsi |
+| `clt/session.py` | Profil yang sedang dibuka beserta datanya (dipakai GUI dan menu) |
+| `clt/gui.py` | Aplikasi desktop (PySide6) |
+| `clt/menu.py` | Menu teks: pilih profil, preview, proses semua |
+| `main.py` | Entry point aplikasi (juga yang dijadikan exe) |
+| `run_clt.py` | Entry point menu teks, atau mode tanpa menu kalau diberi opsi |
+| `CLTStrain.spec`, `build_windows.bat` | Resep PyInstaller untuk membuat `CLTStrain.exe` |
+| `.github/workflows/build.yml` | GitHub Actions: build exe Windows setiap push |
 
 ## Perhitungan
 

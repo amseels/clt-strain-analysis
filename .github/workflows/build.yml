@@ -1,0 +1,20 @@
+# Builds CLTStrain.exe for Windows on every push / manual run.
+# Download it from the run's "Artifacts" section on GitHub (Actions tab).
+name: Build Windows exe
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller==6.22.3
+      - run: pyinstaller --noconfirm --clean CLTStrain.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CLTStrain-Windows
+          path: dist/*
