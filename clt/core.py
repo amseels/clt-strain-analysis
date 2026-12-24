@@ -11,6 +11,9 @@ Per rosette (Ea = L, Eb = V, Ec = R, in microstrain; L is 45 deg from the x axis
               = theta + 45        otherwise         theta already points to emin
                 (+45 turns the angle from gauge L to the global x axis)
     theta_opp = theta_min + 180
+
+Per step, the main strut angle is the emin-weighted average of theta_min over
+the rosettes whose strut leans the way the shear pushes (see theta_average).
 """
 
 import re
@@ -22,7 +25,7 @@ import pandas as pd
 FIRST_STRAIN_COL = 31   # 1-based Excel column of the first gauge (AE)
 N_ROSETTE = 42          # 7 columns x 6 rows
 HEADER_ROWS = 3         # name, column number, unit
-COL_STEP, COL_CYC, COL_COMMENT, COL_DRIFT = 2, 3, 4, 6   # 0-based columns: STEP, cyc, comment1, drift
+COL_STEP, COL_CYC, COL_COMMENT, COL_SHEAR, COL_DRIFT = 2, 3, 4, 5, 6   # 0-based: STEP, cyc, comment1, Shear Strength, drift
 
 # comment1 of a peak row, e.g. "+1/25_2" = +1/25 rad (4.0 %), 2nd cycle
 PEAK_RE = re.compile(r"^\s*([+-])\s*1\s*/\s*([\d.]+)\s*_\s*(\d+)\s*$")
@@ -32,12 +35,24 @@ EN_DASH = "\u2013"
 
 @dataclass
 class RosetteData:
-    info: pd.DataFrame  # one row per step: Step, cyc, comment1, Drift (%), Label
+    info: pd.DataFrame  # one row per step: Step, cyc, comment1, Shear (kN), Drift (%), Label
     names: list         # rosette names in sheet order (H1..H6, G1.., ..., A6)
     Ea: np.ndarray      # (steps, rosettes)
     Eb: np.ndarray
     Ec: np.ndarray
     notes: list = field(default_factory=list)   # warnings from the labelling
+    source: pd.DataFrame = None  # the sheet columns that were read, headed "AE  H1-L", for checking
+    strain_cols: list = None     # per rosette, the Excel letters of its L, V, R columns
+
+
+def col_letter(i):
+    """0-based column index -> Excel letters (0 -> A, 30 -> AE)."""
+    s = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
 
 
 def load_rosettes(path, sheet, first_col=FIRST_STRAIN_COL, n_rosette=N_ROSETTE):
@@ -57,11 +72,18 @@ def load_rosettes(path, sheet, first_col=FIRST_STRAIN_COL, n_rosette=N_ROSETTE):
         "Step": body.iloc[:, COL_STEP].astype(int),
         "cyc": body.iloc[:, COL_CYC].fillna("").astype(str).str.strip(),
         "comment1": body.iloc[:, COL_COMMENT].fillna("").astype(str).str.strip(),
+        "Shear (kN)": pd.to_numeric(body.iloc[:, COL_SHEAR], errors="coerce"),
         "Drift (%)": pd.to_numeric(body.iloc[:, COL_DRIFT], errors="coerce"),
     })
     info["Label"], notes = phase_labels(info)
     names = [str(header[c0 + 3 * n]).rsplit("-", 1)[0] for n in range(n_rosette)]
-    return RosetteData(info, names, strain[..., 0], strain[..., 1], strain[..., 2], notes)
+
+    used = [COL_STEP, COL_CYC, COL_COMMENT, COL_SHEAR, COL_DRIFT] + list(range(c0, c0 + 3 * n_rosette))
+    source = body.iloc[:, used].copy()
+    source.columns = [f"{col_letter(c)}  {header[c]}" for c in used]
+    strain_cols = [[col_letter(c0 + 3 * n + k) for k in range(3)] for n in range(n_rosette)]
+    return RosetteData(info, names, strain[..., 0], strain[..., 1], strain[..., 2], notes,
+                       source, strain_cols)
 
 
 def phase_labels(info):
@@ -140,3 +162,40 @@ def principal_strain(Ea, Eb, Ec):
         "eminx": emin * np.cos(theta_min),
         "eminy": emin * np.sin(theta_min),
     }
+
+
+def theta_average(emin, theta_min, shear, emax=np.inf):
+    """Main strut angle of each step.
+
+    emin, theta_min: (steps, rosettes), theta_min in radians (0..180 deg from x).
+    shear: (steps,) Shear Strength (kN).
+    emax: limit set by the user (microstrain); only rosettes with emin < emax count.
+
+    Only rosettes with emin < emax whose emin direction leans with the shear are used:
+        shear > 0  ->  theta_min in quadrant 2 (90..180 deg, falling to the right)
+        shear < 0  ->  theta_min in quadrant 1 (0..90 deg, rising to the right)
+    (In EDITFRONT, front view, about 90 % of the struts lean this way at
+    |shear| > 20 kN, so this keeps the main strut.)
+
+        theta_avg = sum(emin * theta_min) / sum(emin)      over those rosettes
+        theta_ref = theta_avg + 90 if theta_avg < 90 else theta_avg - 90
+                    (direction across the strut, of the reference line)
+
+    Steps with zero shear, or no rosette left, get NaN.
+    Returns dict of (steps,) arrays: theta_avg (deg), theta_ref (deg), n_strut, and
+    strut_use (steps, rosettes): True for the rosettes used (the effective ones).
+    """
+    deg = np.degrees(theta_min) % 180
+    shear = np.asarray(shear, float)[:, None]
+    q1 = deg < 90
+    with np.errstate(invalid="ignore"):
+        use = (np.where(shear > 0, ~q1, q1) & (shear != 0) & np.isfinite(deg) & np.isfinite(emin)
+               & (emin < emax))
+
+    w = np.where(use, emin, 0.0)
+    total = w.sum(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        avg = np.where(total != 0, (w * np.where(use, deg, 0.0)).sum(axis=1) / total, np.nan)
+    ref = np.where(avg < 90, avg + 90, avg - 90)
+    return {"theta_avg": avg, "theta_ref": ref, "n_strut": use.sum(axis=1), "emax": emax,
+            "strut_use": use}

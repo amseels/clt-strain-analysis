@@ -5,7 +5,11 @@ text menu, the command line and the desktop app.
 
 from pathlib import Path
 
-from .core import load_rosettes, principal_strain
+import numpy as np
+
+from .core import load_rosettes, principal_strain, theta_average
+from .sections import strut_sections
+from .shear import shear_resistance
 from .settings import Settings
 
 
@@ -53,6 +57,29 @@ class Session:
         self.cfg.use(profile)
         self.load_data()
 
+    def update_strut(self):
+        """(Re)compute the main strut angle and the sections of every step, e.g. after
+        emax or the section width / start changed."""
+        if self.data is None:
+            return
+        c = self.cfg.config
+        self.res.update(theta_average(self.res["emin"], self.res["theta_min"],
+                                      self.data.info["Shear (kN)"], c["emax"]))
+        L = self.layout
+        gx, gy = L.gauge_xy()
+        per_step, cy, eps_m, n, weq = strut_sections(self.res, np.c_[gx, gy], c["strip_width"],
+                                                c["strip_start"], L.wall_w, L.wall_h)
+        self.res.update(sections=per_step, Cy=cy, eps_m=eps_m, n_sections=n, Weq=weq)
+        self.update_shear()
+
+    def update_shear(self):
+        """(Re)compute sigma_m and the shear resistance Vc, e.g. after the prism curve or
+        the wall thickness changed."""
+        if self.data is None:
+            return
+        c = self.cfg.config
+        self.res.update(shear_resistance(self.res, c["prism_curve"], c["thickness"]))
+
     def load_data(self):
         """Read the sheet named in the current profile."""
         self.data, self.res, self.error = None, None, ""
@@ -73,5 +100,6 @@ class Session:
             return
         self.data = data
         self.res = principal_strain(data.Ea, data.Eb, data.Ec)
+        self.update_strut()
         for note in data.notes:
             self.log(f"  note: {note}")

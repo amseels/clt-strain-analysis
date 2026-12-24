@@ -33,6 +33,20 @@ CONFIG_DEFAULT = {
     "font_axis_label": 20,  # "Width (mm)", "Height (mm)"
     "font_tick": 20,        # numbers on the axes
     "font_scale_bar": 20,   # "1000 microstrain" label
+    "emax": 0,              # theta average: only rosettes with emin < emax (microstrain)
+    "strip_width": 300,     # Sections: distance between the lines, measured across them (mm)
+    "strip_start": 0,       # x on the bottom edge that the first line passes through (mm)
+    "strip_over": 60,       # Sections: how far the lines run past the wall edge (mm)
+    "font_strip": 12,       # Sections: section numbers
+    "ref_len": 390,         # Sections: reference line length past the corner (mm)
+    "theta_arc": 135,       # Sections: radius of the angle arc (mm)
+    "font_theta": 13,       # Sections: "theta = ..." label
+    "font_strut": 13,       # Eq. strut: "Cy = ..." and "central axis" labels
+    "color_main": [0, 0, 0],        # RGB 0-255: arrows, dots, section and reference lines
+    "color_strut": [31, 95, 168],   # RGB: Cy_i points, central axis, Cy
+    "color_scale": [255, 0, 0],     # RGB: scale bar label
+    "thickness": 47.5,      # Shear resistance: wall thickness t (mm)
+    "prism_curve": [],      # prism stress-strain curve: [[strain (microstrain), stress (MPa)], ...]
 }
 
 PROFILE_DEFAULT = {
@@ -129,11 +143,18 @@ class Settings:
     def n_rosette(self):
         return len(self.profile["x_gauge"]) * len(self.profile["y_gauge"])
 
-    def layout(self):
+    def layout(self, style="plot"):
+        """Drawing layout; style is "plot", "sections" or "strut" (see QuiverFigure)."""
         c, p = self.config, self.profile
         return Layout(x_gauge=list(p["x_gauge"]), y_gauge=list(p["y_gauge"]),
                       wall_w=p["wall_w"], wall_h=p["wall_h"], margin=c["margin"],
                       scale=c["scale"], strain_ref=c["strain_ref"], dpi=c["dpi"],
                       head_len=c["head_len"], head_wid=c["head_wid"], fonts=list(c["fonts"]),
                       font_title=c["font_title"], font_axis_label=c["font_axis_label"],
-                      font_tick=c["font_tick"], font_scale_bar=c["font_scale_bar"])
+                      font_tick=c["font_tick"], font_scale_bar=c["font_scale_bar"],
+                      style=style, strip_width=c["strip_width"],
+                      strip_start=c["strip_start"], strip_over=c["strip_over"],
+                      font_strip=c["font_strip"], ref_len=c["ref_len"],
+                      theta_arc=c["theta_arc"], font_theta=c["font_theta"],
+                      font_strut=c["font_strut"], color_main=list(c["color_main"]),
+                      color_strut=list(c["color_strut"]), color_scale=list(c["color_scale"]))
